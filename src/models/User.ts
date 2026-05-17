@@ -1,22 +1,26 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import { sequelize } from '../config/db';
 
-interface UserAttributes {
+export interface UserAttributes {
   id: string;
-  username: string;
+  nom_user: string;
   email: string;
   password?: string;
-  role: 'admin' | 'staff' | 'customer';
+  role: 'super_admin' | 'admin' | 'user';
+  filiale_id?: string | null;
+  agence_id?: string | null;
 }
 
 interface UserCreationAttributes extends Optional<UserAttributes, 'id'> {}
 
 class User extends Model<UserAttributes, UserCreationAttributes> implements UserAttributes {
   public id!: string;
-  public username!: string;
+  public nom_user!: string;
   public email!: string;
   public password!: string;
-  public role!: 'admin' | 'staff' | 'customer';
+  public role!: 'super_admin' | 'admin' | 'user';
+  public filiale_id!: string | null;
+  public agence_id!: string | null;
 
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
@@ -28,10 +32,9 @@ User.init({
     defaultValue: DataTypes.UUIDV4,
     primaryKey: true
   },
-  username: {
+  nom_user: {
     type: DataTypes.STRING,
     allowNull: false,
-    unique: true
   },
   email: {
     type: DataTypes.STRING,
@@ -46,12 +49,28 @@ User.init({
     allowNull: false
   },
   role: {
-    type: DataTypes.ENUM('admin', 'staff', 'customer'),
-    defaultValue: 'customer'
+    type: DataTypes.ENUM('super_admin', 'admin', 'user'),
+    defaultValue: 'user'
+  },
+  filiale_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'filiales',
+      key: 'id'
+    },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL'
+  },
+  agence_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    // Pas de clé étrangère stricte ici car agences est dans un autre schéma dynamique
   }
 }, {
   sequelize,
   tableName: 'users',
+  schema: 'public',
   timestamps: true
 });
 
