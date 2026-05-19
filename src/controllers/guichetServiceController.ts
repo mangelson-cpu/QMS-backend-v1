@@ -7,7 +7,7 @@ export const getGuichetServices = async (req: Request, res: Response): Promise<v
   try {
     const schema = (req as any).tenantSchema!;
     const { agence_id } = req.query;
-    
+
     // 1. Récupérer les affectations
     const where: any = {};
     if (agence_id) where.agence_id = agence_id;

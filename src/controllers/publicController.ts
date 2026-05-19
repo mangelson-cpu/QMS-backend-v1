@@ -21,7 +21,7 @@ export const resolveKioskBySlug = async (req: Request, res: Response): Promise<v
 
     // 1. Récupérer toutes les filiales (schéma public)
     const filiales = await Filiale.findAll();
-    
+
     let targetAgence: any = null;
     let targetFiliale: any = null;
 
@@ -29,10 +29,10 @@ export const resolveKioskBySlug = async (req: Request, res: Response): Promise<v
     for (const filiale of filiales) {
       const schema = filiale.schema_name;
       try {
-        const agence = await Agence.schema(schema).findOne({ 
+        const agence = await Agence.schema(schema).findOne({
           where: { slug }
         });
-        
+
         if (agence) {
           targetAgence = agence.toJSON();
           targetFiliale = filiale;
@@ -51,7 +51,7 @@ export const resolveKioskBySlug = async (req: Request, res: Response): Promise<v
 
     // 3. Récupérer les paramètres de cette agence (Couleurs, Services, etc.)
     const schema = targetFiliale.schema_name;
-    
+
     // Récupérer le thème, les priorités et les assignations de services en parallèle
     const [settings, agencePriorities, allPriorities, guichetServices, allServices] = await Promise.all([
       AppSetting.schema(schema).findAll(),
@@ -94,7 +94,7 @@ export const resolveKioskBySlug = async (req: Request, res: Response): Promise<v
 export const generateTicketPublic = async (req: Request, res: Response): Promise<void> => {
   try {
     const { agence_id, service_id, priority_id, schema_name } = req.body;
-    
+
     if (!agence_id || !service_id || !schema_name) {
       res.status(400).json({ error: 'Données manquantes' });
       return;
@@ -117,12 +117,12 @@ export const generateTicketPublic = async (req: Request, res: Response): Promise
 
     // 2. Déterminer le préfixe
     const getPrefix = (name: string) => {
-        const n = name.toLowerCase();
-        if (n.includes('retrait')) return 'R';
-        if (n.includes('depot') || n.includes('dépôt')) return 'D';
-        if (n.includes('information')) return 'I';
-        if (n.includes('compte')) return 'O';
-        return 'T';
+      const n = name.toLowerCase();
+      if (n.includes('retrait')) return 'R';
+      if (n.includes('depot') || n.includes('dépôt')) return 'D';
+      if (n.includes('information')) return 'I';
+      if (n.includes('compte')) return 'O';
+      return 'T';
     };
     const prefix = getPrefix(service.nom_service);
     console.log('GenerateTicket: Prefix determined:', prefix);
@@ -130,7 +130,7 @@ export const generateTicketPublic = async (req: Request, res: Response): Promise
     // 3. Calculer le numéro
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    
+
     console.log('GenerateTicket: Counting today\'s tickets...');
     const count: any = await Ticket.schema(schema).count({
       where: {
@@ -155,21 +155,60 @@ export const generateTicketPublic = async (req: Request, res: Response): Promise
       niveau: priority ? (priority as any).nom : 'normal'
     });
 
-    // 5. Calculer le nombre de personnes avant vous
-    console.log('GenerateTicket: Calculating people waiting...');
+    // 5. Calculer le nombre de personnes avant vous (avec priorité)
+    // Logique : un ticket est "avant moi" si :
+    //   - Sa priorité a une valeur INFÉRIEURE (= priorité plus haute, ex VIP=1 avant Normal=3)
+    //   - OU même valeur de priorité mais créé AVANT moi
+    console.log('GenerateTicket: Calculating people waiting (with priority)...');
     let peopleWaiting = 0;
     try {
-        const count: any = await Ticket.schema(schema).count({
-            where: {
-                agence_id,
-                status: 'waiting',
-                id: { [Op.ne]: ticket.id } as any,
-                created_at: { [Op.lt]: (ticket as any).createdAt || (ticket as any).created_at } as any
-            } as any
-        });
-        peopleWaiting = typeof count === 'number' ? count : 0;
+      const myPriorityValeur = priority ? (priority as any).valeur ?? 999 : 999;
+      const myCreatedAt = (ticket as any).created_at || (ticket as any).createdAt;
+
+      // Récupérer tous les tickets en attente de l'agence aujourd'hui (sauf le mien)
+      const [waitingTickets, allPriorities] = await Promise.all([
+        Ticket.schema(schema).findAll({
+          where: {
+            agence_id,
+            status: 'waiting',
+            id: { [Op.ne]: ticket.id } as any,
+            created_at: { [Op.gte]: today } as any
+          } as any
+        }),
+        Priority.schema(schema).findAll()
+      ]);
+
+      // Map priorityId → valeur pour jointure rapide en mémoire
+      const priorityValeurMap: Record<string, number> = {};
+      allPriorities.forEach((p: any) => {
+        priorityValeurMap[p.id] = p.valeur ?? 999;
+      });
+
+      peopleWaiting = waitingTickets.filter((t: any) => {
+        const tJson = t.toJSON ? t.toJSON() : t;
+        const tCreatedAt = tJson.created_at || tJson.createdAt;
+
+        // Valeur de la priorité de l'autre ticket (plus basse = plus haute priorité)
+        const tValeur = tJson.priority_id ? (priorityValeurMap[tJson.priority_id] ?? 999) : 999;
+
+        // Règle 1 : priorité plus haute (valeur plus basse) → passe avant peu importe l'heure
+        if (tValeur < myPriorityValeur) return true;
+
+        // Règle 2 : même priorité → celui créé avant passe avant
+        if (tValeur === myPriorityValeur) {
+          const timeT = new Date(tCreatedAt).getTime();
+          const timeMe = new Date(myCreatedAt).getTime();
+          if (timeT < timeMe) return true;
+          // Tiebreak : même milliseconde → comparer le numéro de ticket
+          if (timeT === timeMe && tJson.numero_ticket < (ticket as any).numero_ticket) return true;
+        }
+
+        return false;
+      }).length;
+
+      console.log(`[PEOPLE WAITING] Ma priorité valeur=${myPriorityValeur} | Tickets en attente: ${waitingTickets.length} | Avant moi: ${peopleWaiting}`);
     } catch (e) {
-        console.error('Non-critical error calculating people waiting:', e);
+      console.error('Non-critical error calculating people waiting:', e);
     }
 
     const ticketData = {
@@ -178,11 +217,11 @@ export const generateTicketPublic = async (req: Request, res: Response): Promise
     };
 
     console.log('GenerateTicket: Success!', { numeroTicket, peopleWaiting });
-    res.status(201).json({ 
-        ticket: ticketData, 
-        serviceName: service.nom_service, 
-        priorityName: priority ? (priority as any).nom : 'Normal',
-        peopleWaiting: typeof peopleWaiting === 'number' ? peopleWaiting : 0 
+    res.status(201).json({
+      ticket: ticketData,
+      serviceName: service.nom_service,
+      priorityName: priority ? (priority as any).nom : 'Normal',
+      peopleWaiting: typeof peopleWaiting === 'number' ? peopleWaiting : 0
     });
 
   } catch (error: any) {
@@ -194,7 +233,7 @@ export const generateTicketPublic = async (req: Request, res: Response): Promise
 export const verifyKioskPassword = async (req: Request, res: Response): Promise<void> => {
   try {
     const { agence_id, password, schema_name } = req.body;
-    
+
     if (!agence_id || !schema_name) {
       res.status(400).json({ error: 'Données manquantes' });
       return;
@@ -211,8 +250,15 @@ export const verifyKioskPassword = async (req: Request, res: Response): Promise<
       return;
     }
 
-    // Sinon on vérifie la correspondance (en clair pour l'instant comme sur Supabase)
-    const isValid = setting.kiosk_password === password;
+    // Sinon on vérifie la correspondance (supporte bcrypt et le clair)
+    let isValid = false;
+    const storedPassword = setting.kiosk_password;
+    if (storedPassword.startsWith('$2a$') || storedPassword.startsWith('$2b$') || storedPassword.startsWith('$2y$')) {
+      const bcrypt = require('bcryptjs');
+      isValid = await bcrypt.compare(password, storedPassword);
+    } else {
+      isValid = storedPassword === password;
+    }
     res.status(200).json({ valid: isValid });
 
   } catch (error: any) {

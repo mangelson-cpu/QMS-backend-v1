@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getAgences, createAgence, updateAgence, deleteAgence } from '../controllers/agenceController';
+import { getAgences, createAgence, updateAgence, deleteAgence, updateKioskPassword } from '../controllers/agenceController';
 import { verifyToken, requireRole } from '../middleware/authMiddleware';
 import { resolveTenant } from '../middleware/tenantMiddleware';
 
@@ -14,6 +14,7 @@ router.use(resolveTenant);
 
 router.get('/', getAgences);
 router.post('/', createAgence);
+router.post('/kiosk-password', updateKioskPassword);
 router.put('/:id', updateAgence);
 router.delete('/:id', deleteAgence);
 

@@ -12,6 +12,27 @@ export const getTickets = async (req: Request, res: Response): Promise<void> => 
   try {
     const user = (req as any).user;
     const schema = (req as any).tenantSchema;
+    const { startDate, endDate, all } = req.query;
+
+    const { Op } = await import('sequelize');
+    const whereClause: any = {};
+
+    if (all === 'true') {
+      // Pas de filtre sur created_at
+    } else if (startDate || endDate) {
+      whereClause.created_at = {};
+      if (startDate) {
+        whereClause.created_at[Op.gte] = new Date(startDate as string);
+      }
+      if (endDate) {
+        whereClause.created_at[Op.lte] = new Date(endDate as string);
+      }
+    } else {
+      // Filtre par défaut : uniquement les tickets du jour (depuis minuit)
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      whereClause.created_at = { [Op.gte]: today };
+    }
 
     if (user.role === 'super_admin') {
       const filiales = await Filiale.findAll();
@@ -21,7 +42,10 @@ export const getTickets = async (req: Request, res: Response): Promise<void> => 
         try {
           const sch = filiale.schema_name;
           const [tickets, agences, services, priorities, sousServices, users, evaluations] = await Promise.all([
-            Ticket.schema(sch).findAll({ order: [['created_at', 'DESC']] }),
+            Ticket.schema(sch).findAll({
+              where: whereClause,
+              order: [['created_at', 'DESC']]
+            }),
             Agence.schema(sch).findAll(),
             Service.schema(sch).findAll(),
             Priority.schema(sch).findAll(),
@@ -70,7 +94,10 @@ export const getTickets = async (req: Request, res: Response): Promise<void> => 
       }
 
       const [tickets, agences, services, priorities, sousServices, users, evaluations] = await Promise.all([
-        Ticket.schema(schema).findAll({ order: [['created_at', 'DESC']] }),
+        Ticket.schema(schema).findAll({
+          where: whereClause,
+          order: [['created_at', 'DESC']]
+        }),
         Agence.schema(schema).findAll(),
         Service.schema(schema).findAll(),
         Priority.schema(schema).findAll(),

@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import Agence from '../models/Agence';
+import AgenceSetting from '../models/AgenceSetting';
+import bcrypt from 'bcryptjs';
 
 export const getAgences = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -72,3 +74,49 @@ export const deleteAgence = async (req: Request, res: Response): Promise<void> =
     res.status(500).json({ error: 'Erreur lors de la suppression de l\'agence', details: error.message });
   }
 };
+
+export const updateKioskPassword = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const schema = req.tenantSchema!;
+    const { password, agence_id } = req.body;
+    
+    // Déterminer l'agence cible
+    let targetAgenceId = agence_id;
+    if (req.user.role === 'admin') {
+      targetAgenceId = req.user.agence_id;
+    }
+
+    if (!targetAgenceId) {
+      res.status(400).json({ error: 'ID de l\'agence manquant' });
+      return;
+    }
+
+    let hashedPassword = null;
+    if (password && password.trim() !== '') {
+      hashedPassword = await bcrypt.hash(password, 10);
+    }
+
+    // Insérer ou mettre à jour le mot de passe dans agence_settings
+    const [setting, created] = await AgenceSetting.schema(schema).findOrCreate({
+      where: { agence_id: targetAgenceId },
+      defaults: {
+        agence_id: targetAgenceId,
+        kiosk_password: hashedPassword
+      }
+    });
+
+    if (!created) {
+      await setting.update({ kiosk_password: hashedPassword });
+    }
+
+    res.status(200).json({
+      message: hashedPassword ? 'Mot de passe de la borne mis à jour !' : 'Mot de passe supprimé (borne déverrouillée).',
+      valid: true
+    });
+
+  } catch (error: any) {
+    console.error('Erreur updateKioskPassword:', error);
+    res.status(500).json({ error: 'Erreur lors de l\'enregistrement du mot de passe', details: error.message });
+  }
+};
+
